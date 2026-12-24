@@ -18,6 +18,10 @@
 #   --config-dir DIR 配置目录，含 config.json/jwt.key（默认 /opt/pojun）
 #   --dsn DSN        libpq 连接串（优先级：--dsn > $POJUN_PG_DSN > --as-postgres）
 #   --as-postgres DB 用 `sudo -n -u postgres pg_dump DB`（peer 认证场景），DB=库名
+#   --docker-exec NAME 容器路径：pg_dump 经 `docker exec NAME` 执行（Docker 部署形态，
+#                      宿主机没有 pg_dump 客户端时；配 --db/--db-user）
+#   --db NAME          容器路径下的库名（默认 pojun）
+#   --db-user NAME     容器路径下的数据库用户（默认 pojun）
 #   --keep N         保留最近 N 份，超出的删除（默认 0=全部保留）
 set -euo pipefail
 
@@ -26,6 +30,9 @@ DATA_DIR=/opt/pojun/data
 CONFIG_DIR=/opt/pojun
 DSN="${POJUN_PG_DSN:-}"
 AS_POSTGRES_DB=""
+DOCKER_EXEC=""
+DOCKER_DB="pojun"
+DOCKER_DB_USER="pojun"
 KEEP=0
 
 die() { echo "[backup] 错误：$*" >&2; exit 1; }
@@ -38,13 +45,16 @@ while [[ $# -gt 0 ]]; do
     --config-dir) CONFIG_DIR="$2"; shift 2 ;;
     --dsn) DSN="$2"; shift 2 ;;
     --as-postgres) AS_POSTGRES_DB="$2"; shift 2 ;;
+    --docker-exec) DOCKER_EXEC="$2"; shift 2 ;;
+    --db) DOCKER_DB="$2"; shift 2 ;;
+    --db-user) DOCKER_DB_USER="$2"; shift 2 ;;
     --keep) KEEP="$2"; shift 2 ;;
     *) die "未知参数：$1" ;;
   esac
 done
 
-if [[ -z "$DSN" && -z "$AS_POSTGRES_DB" ]]; then
-  die "未提供数据库连接：用 --dsn 或环境变量 POJUN_PG_DSN，或用 --as-postgres <库名>（peer 认证）"
+if [[ -z "$DSN" && -z "$AS_POSTGRES_DB" && -z "$DOCKER_EXEC" ]]; then
+  die "未提供数据库连接：用 --dsn/POJUN_PG_DSN、--as-postgres <库名>（peer 认证）或 --docker-exec <容器>（Docker 形态）"
 fi
 
 TS=$(date +%Y%m%d-%H%M%S)
@@ -55,7 +65,10 @@ trap 'echo "[backup] 失败于第 ${LINENO} 行，备份目录（不完整）：
 # ---- 1) PostgreSQL dump ------------------------------------------------------
 # pipefail 保证「pg_dump 半途失败但 gzip 正常收尾」不会伪装成成功（PJ-003）。
 dump_db() {
-  if [[ -n "$DSN" ]]; then
+  if [[ -n "$DOCKER_EXEC" ]]; then
+    # Docker 形态：pg_dump 在容器内执行，stdout 流回宿主机压缩——产物仍落在宿主。
+    docker exec "$DOCKER_EXEC" pg_dump -U "$DOCKER_DB_USER" -d "$DOCKER_DB" | gzip -1 > "$BK/db.sql.gz"
+  elif [[ -n "$DSN" ]]; then
     pg_dump "$DSN" | gzip -1 > "$BK/db.sql.gz"
   else
     sudo -n -u postgres pg_dump "$AS_POSTGRES_DB" | gzip -1 > "$BK/db.sql.gz"

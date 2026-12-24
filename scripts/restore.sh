@@ -18,6 +18,9 @@
 #   --config-dir DIR 配置目录（默认 /opt/pojun）
 #   --dsn DSN        libpq 连接串（或 --as-postgres DB）
 #   --as-postgres DB peer 认证场景的库名（还原到该库）
+#   --docker-exec NAME 容器路径：psql 经 `docker exec -i NAME` 执行（Docker 部署形态，
+#                      宿主机没有 psql 客户端时；配 --db/--db-user）
+#   --db NAME / --db-user NAME  容器路径下的库名/用户（默认 pojun/pojun）
 #   --yes            确认执行（会 DROP 并重建数据库）
 set -euo pipefail
 
@@ -26,6 +29,9 @@ DATA_DIR=/opt/pojun/data
 CONFIG_DIR=/opt/pojun
 DSN="${POJUN_PG_DSN:-}"
 AS_POSTGRES_DB=""
+DOCKER_EXEC=""
+DOCKER_DB="pojun"
+DOCKER_DB_USER="pojun"
 ASSUME_YES=0
 
 die() { echo "[restore] 错误：$*" >&2; exit 1; }
@@ -38,6 +44,9 @@ while [[ $# -gt 0 ]]; do
     --config-dir) CONFIG_DIR="$2"; shift 2 ;;
     --dsn) DSN="$2"; shift 2 ;;
     --as-postgres) AS_POSTGRES_DB="$2"; shift 2 ;;
+    --docker-exec) DOCKER_EXEC="$2"; shift 2 ;;
+    --db) DOCKER_DB="$2"; shift 2 ;;
+    --db-user) DOCKER_DB_USER="$2"; shift 2 ;;
     --yes) ASSUME_YES=1; shift ;;
     *) die "未知参数：$1" ;;
   esac
@@ -46,7 +55,7 @@ done
 [[ -n "$BACKUP" ]] || die "必须指定 --backup <目录>"
 [[ -d "$BACKUP" ]] || die "备份目录不存在：$BACKUP"
 [[ -f "$BACKUP/SHA256SUMS" ]] || die "缺少 SHA256SUMS（不完整的备份，拒绝还原）"
-[[ -n "$DSN" || -n "$AS_POSTGRES_DB" ]] || die "未提供数据库连接：--dsn / POJUN_PG_DSN / --as-postgres"
+[[ -n "$DSN" || -n "$AS_POSTGRES_DB" || -n "$DOCKER_EXEC" ]] || die "未提供数据库连接：--dsn / POJUN_PG_DSN / --as-postgres / --docker-exec"
 [[ "$ASSUME_YES" -eq 1 ]] || die "还原会 DROP 并重建数据库、覆盖数据目录：确认请加 --yes"
 
 # ---- 1) 完整性校验先行：校验不过，一个字节都不动 ------------------------------
@@ -55,7 +64,9 @@ log "校验备份完整性..."
 
 # ---- 2) 数据库 ---------------------------------------------------------------
 DB_NAME=""
-if [[ -n "$AS_POSTGRES_DB" ]]; then
+if [[ -n "$DOCKER_EXEC" ]]; then
+  DB_NAME="$DOCKER_DB"
+elif [[ -n "$AS_POSTGRES_DB" ]]; then
   DB_NAME="$AS_POSTGRES_DB"
 else
   # 从 DSN 提取库名（URL path 或 keyword=value 两种形态）。
@@ -65,21 +76,30 @@ fi
 [[ -n "$DB_NAME" ]] || die "无法从连接信息解析库名"
 
 log "还原数据库 $DB_NAME（DROP 后重建）..."
-if [[ -n "$AS_POSTGRES_DB" ]]; then
+if [[ -n "$DOCKER_EXEC" ]]; then
+  # Docker 形态：DROP/CREATE 必须连 postgres 维护库执行，灌数据连目标库。
+  docker exec "$DOCKER_EXEC" psql -U "$DOCKER_DB_USER" -d postgres -q -c \
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$DB_NAME' AND pid<>pg_backend_pid()"
+  docker exec "$DOCKER_EXEC" psql -U "$DOCKER_DB_USER" -d postgres -q -c "DROP DATABASE IF EXISTS \"$DB_NAME\""
+  docker exec "$DOCKER_EXEC" psql -U "$DOCKER_DB_USER" -d postgres -q -c "CREATE DATABASE \"$DB_NAME\""
+  zcat "$BACKUP/db.sql.gz" | docker exec -i "$DOCKER_EXEC" psql -v ON_ERROR_STOP=1 -U "$DOCKER_DB_USER" -d "$DB_NAME" -q
+elif [[ -n "$AS_POSTGRES_DB" ]]; then
   sudo -n -u postgres psql -d postgres -q -c \
     "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$DB_NAME' AND pid<>pg_backend_pid()"
   sudo -n -u postgres psql -d postgres -q -c "DROP DATABASE IF EXISTS \"$DB_NAME\""
   sudo -n -u postgres psql -d postgres -q -c "CREATE DATABASE \"$DB_NAME\""
-  zcat "$BACKUP/db.sql.gz" | sudo -n -u postgres psql -d "$DB_NAME" -q
+  zcat "$BACKUP/db.sql.gz" | sudo -n -u postgres psql -v ON_ERROR_STOP=1 -d "$DB_NAME" -q
 else
   psql "$DSN" -q -c "SELECT 1" >/dev/null 2>&1 || die "DSN 无法连接"
-  # 断开残留连接后按 DSN 里指向的库重建；DSN 的库必须已存在（安装时建好），
-  # 若库被整体删过，先手工 CREATE DATABASE 再跑本脚本。
-  psql "$DSN" -q -c \
-    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()"
-  psql "${DSN%%\?*}" -q -c "DROP DATABASE IF EXISTS \"$DB_NAME\"" 2>/dev/null || true
-  psql "${DSN%%\?*}" -q -c "CREATE DATABASE \"$DB_NAME\""
-  zcat "$BACKUP/db.sql.gz" | psql "$DSN" -q
+  # DROP 必须连 postgres 维护库执行（PG 禁止 drop 当前连接的库）——演练时实测：
+  # 直接在目标库连接上 DROP 报 cannot drop the currently open database。
+  adminDSN="${DSN%%\?*}"
+  adminDSN="${adminDSN%/*}/postgres"
+  psql "$adminDSN" -q -c \
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='$DB_NAME' AND pid<>pg_backend_pid()"
+  psql "$adminDSN" -q -c "DROP DATABASE IF EXISTS \"$DB_NAME\""
+  psql "$adminDSN" -q -c "CREATE DATABASE \"$DB_NAME\""
+  zcat "$BACKUP/db.sql.gz" | psql -v ON_ERROR_STOP=1 "$DSN" -q
 fi
 N=$( (zcat "$BACKUP/db.sql.gz" | grep -c '^CREATE TABLE') || true )
 log "数据库还原 OK（${N} 张表）"
