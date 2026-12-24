@@ -89,6 +89,8 @@ export default function SystemSettingsPage() {
   const [savingGlobalProxy, setSavingGlobalProxy] = React.useState(false);
   const [testing, setTesting] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
+  // 设置加载失败信息（空=正常）；失败时页面顶部展示错误与重试按钮。
+  const [loadError, setLoadError] = React.useState("");
   // 诊断包导出
   const [diagDetail, setDiagDetail] = React.useState(false);
   const [exportingDiag, setExportingDiag] = React.useState(false);
@@ -387,7 +389,9 @@ export default function SystemSettingsPage() {
     api
       .detectPython()
       .then((r) => setPyInterp(r.python_interpreter))
-      .catch(() => undefined)
+      .catch((e) => {
+        toast.error(tf("settings.pythonDetectFailed", "探测失败：{message}", { message: (e as Error).message }));
+      })
       .finally(() => setSaving(false));
   };
 
@@ -395,7 +399,11 @@ export default function SystemSettingsPage() {
     api
       .settings()
       .then(apply)
-      .catch(() => undefined)
+      // 工程审查 N-FE-2：主加载失败此前静默——表单显示默认值，用户可能把
+      // 默认值当成现状保存覆盖。显式错误态 + 可重试。
+      .catch((e) => {
+        setLoadError((e as Error).message);
+      })
       .finally(() => setLoaded(true));
     // B10:压缩器模型下拉需要配置列表。best-effort——失败只是少几个选项。
     api
@@ -729,6 +737,33 @@ export default function SystemSettingsPage() {
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
       <PageHeader eyebrow={t("settings.eyebrow")} title={t("settings.title")} description={t("settings.description")} />
+
+      {/* 工程审查 N-FE-2：主加载失败必须可见——否则表单显示默认值，用户可能把
+          默认值当成现状保存覆盖。提供显式错误态与重试入口。 */}
+      {loadError !== "" && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm"
+        >
+          <span className="text-destructive">
+            {tf("settings.loadFailed", "设置加载失败，当前展示的是默认值：{message}", { message: loadError })}
+          </span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setLoadError("");
+              api
+                .settings()
+                .then(apply)
+                .catch((e) => setLoadError((e as Error).message))
+                .finally(() => setLoaded(true));
+            }}
+          >
+            {tf("common.retry", "重试")}
+          </Button>
+        </div>
+      )}
 
       {/* 两列网格 + 分区标题（参考内部版）：卡片按语义分组、同行等高；
           分区标题本身是 col-span-2 的网格项，因此总在新区块行首。 */}
