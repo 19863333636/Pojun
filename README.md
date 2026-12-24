@@ -1087,7 +1087,7 @@ curl -fsSL .../install.sh | sudo bash -s -- --mode=docker
 ```
 
 幂等：重复执行 = 原地升级；`config.json` / `jwt.key` / 数据 / 数据库不动。
-卸载：`systemctl disable --now pojun pojun-hostd && rm -rf /opt/pojun`。
+卸载：`systemctl disable --now pojun pojun-hostd && rm -rf /opt/pojun && rm -f /etc/systemd/system/pojun.service /etc/systemd/system/pojun-hostd.service /usr/local/bin/pojun-hostd && systemctl daemon-reload`。
 
 ### 方式二：Docker Compose 直跑（ghcr 已发布镜像）
 

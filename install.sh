@@ -14,8 +14,12 @@
 #
 # 幂等：重复执行 = 升级程序，保留数据（config.json / jwt.key / data / 数据库 / .env）。
 #
-# 卸载：二进制 systemctl disable --now pojun && rm -rf /opt/pojun
+# 卸载：二进制 systemctl disable --now pojun pojun-hostd && rm -rf /opt/pojun \
+#       /etc/systemd/system/pojun.service /etc/systemd/system/pojun-hostd.service \
+#       /usr/local/bin/pojun-hostd && systemctl daemon-reload
+#       （工程审查 PJ-008：旧说明漏掉 pojun-hostd 服务单元与二进制，卸载会残留）
 #       Docker   cd /opt/pojun && docker compose down -v && rm -rf /opt/pojun
+#       ⚠️ Docker 的 down -v 会连数据库卷一起删（全部任务/发现不可逆）——先备份。
 set -euo pipefail
 
 # git 消毒（蜜罐反制，issue #118）：本脚本 clone 的都是固定官方源（SecLists 等），
