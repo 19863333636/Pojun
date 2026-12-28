@@ -5440,8 +5440,23 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // 纯漏洞（事实是独立的 KindFact，不进报告）
-	counts := map[string]int{}
+	// 预览与导出/发现页口径一致（工程审查 P1-1，内部版 v0.12.83 取长）：剔除
+	// duplicate/false_positive/ignored/risk_accepted——旧实现直接渲染全部 finding
+	// 节点，把已合并的 duplicate 也列进报告，摘要「确认发现」比发现页/导出多出
+	// 已合并记录。
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+	if taskID > 0 {
+		if excluded, err := s.m.pg.ExcludedFindingNodeIDs(taskID, exportExcludeStatuses); err == nil && len(excluded) > 0 {
+			active := findings[:0]
+			for _, n := range findings {
+				if n != nil && !excluded[n.ID] {
+					active = append(active, n)
+				}
+			}
+			findings = active
+		}
+	}
+	counts := map[string]int{}
 	for _, ty := range []string{"root_domain", "ip", "subdomain", "app", "service", "endpoint"} {
 		// 只统计本任务资产；全局计数会让多任务部署的报告数字串味
 		// （内部版 v0.10.25 同款修复）。
