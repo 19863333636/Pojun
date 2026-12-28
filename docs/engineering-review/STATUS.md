@@ -58,7 +58,42 @@
 
 ## 当前阻塞事项
 
-- 无。唯一待用户决策：**6 个提交是否推送远程**（任务约定推送需确认）。
+- 无（工程审查 7 提交+PR171 合并已于 2026-12-28 推送远程，a1411f41）。
+
+## 待办总清单（2026-12-29 盘点，全部未实施）
+
+### A. 公开版同款 bug（内部版已修，公开版 9 项待修，约 5-7 人日）
+| 级 | bug | 公开版位置 | 内部版修复来源 |
+|---|---|---|---|
+| P1 | 报告预览重复计数（与导出口径不一致） | server/server.go:5436 | d6f3b1d0 |
+| P1 | manual finish 后 reopen 永久 409（settling 不清） | server/engine_timeout.go:408-415 + task_finish.go:81 | 8b582652 |
+| P1 | 模型超时一把尺子（首包=流空闲，慢模型误杀） | agent/provider.go:748-750 | 8b582652 |
+| P1 | 启动期 DB 未就绪即退出（systemd 不自愈，issue#97 同款） | cmd/pojun/main.go:159-161 | b5b9002d |
+| P2 | 登录错误直显 err.message（账号态泄露） | web login/page.tsx:86-96 | 1ca14c3d |
+| P2 | 主题切换乐观提交丢偏好 | theme-switcher.tsx:19-20 | c9ae6912 |
+| P2 | 窄屏页签条溢出不可滚动 | findings/page.tsx:869 + llm/page.tsx:453 | 526b58e9 |
+| P2 | LLM 额度标签未本地化 | quota.tsx:134 | d6f3b1d0 |
+| P3 | 前缀链接漏 withBase+尾斜杠 | search-dialog.tsx:109、base-path.ts:13 | b5b9002d |
+
+### B. 已批准移植批次（v0.12.76-78，按 21 提交判定修订后）
+- 批次一止血：A4 MCP 退避 1h / A5 ClaimIntent 清残留+快照 RunningIntents / A6 systemd 600s/4+RestartSteps / B7 mihomo AVX2 / B8 add_hint 降级（公开版 tools.go:2796 同款硬拒）/ A2 三表保留 14 天（正对 retention 全关）/ v0.12.77 注释澄清 —— 5-6 人日
+- 批次二：终态意图软删除（stopped/exhausted/blocked 三状态+task_control+retireIntent+sessions-tab+提示词）；判重部分改以 v82 终态为基准 —— 3-4 人日
+- 批次三：A3 压缩守卫（**必须 v82 mutex 重写版**，旧 channel 版 resize 死锁）/ B2 意图停滞看门狗 120min（公开版无租约，比内部版更必要）/ B3 诊断滚动快照+run.marker —— 3-4.5 人日
+- 批次四：B1 AIMD+A7 预热（**必须以 v93 终态为基准**：槽位≤2×workers/15s 冷却合并/worker 地板/公平闸条件/drainGrace 按任务；需先做挂载点设计决策）—— 5.5-8 人日
+- 批次五：C1 交付门禁（四项+复核项降级口径需产品决策，配套 v93 复核预算）+ B9 前端 —— 4-5.5 人日
+
+### C. 新功能下放（判定完成未实施）
+- A 类：API gzip+ETag/304（server/api_compress.go 自包含，2-3 人日）；任务列表 goals/findings 排序（compareTasks 加 case，0.5 人日）
+- B 类可选：Chunk 自愈（0.5）/ vulnintel recent N 天（0.5-1）/ 目标不可达异步预检（1-2）/ findings 根因自动合并 CLI（2-4，依赖 AutoMergeCompatible）
+
+### D. 工程审查技术债（08-计划）
+PJ-007 Biome 存量 200 err 分族清零；PJ-010 testutil 统一；PJ-011 前端组件测试第一步；server/db god package 拆分；21+ 全局 Fn 注入改造；版本化迁移工具；api_key 静态加密；retention 默认值+磁盘水位告警；日志轮转+hostd StartLimit 对齐；前端 fmtTime/api.ts 拆分/overview-tab 裸中文 i18n；.gitignore 工作区卫生。
+
+### E. 历史遗留（更早批次登记，未实施）
+批五清单：dedup 链 #4→#7 + v0.12.63 剩余 A 类（被动流量分析九件套/结构化 reproduction/报告流量插图/事实回验/代码审计/被动信号注入/拒答链转移）；P2×8：池沿用激活参数/工作记忆纪律/回退补写退避/续杯 criteria/重复检测累计+豁免/回执完整性/deny 文案/任务形态通用化/目标痕迹台账/只读模式/reporter 只读校正/预设扩展。
+
+### F. 等外部输入（不能单方推进）
+#169-1 归档失败（等报告者贴日志）；#165 主体漂移（等资产样例）；#170 计划任务（需先出 cron×授权窗口设计）；批次四挂载点设计决策；DOCKERHUB_TOKEN 更新后重跑 v0.4.145 docker job（用户侧）；120 服务器公网部署接管（用户侧）。
 
 ## 下一步工作计划
 
