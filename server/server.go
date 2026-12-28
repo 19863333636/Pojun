@@ -442,8 +442,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.goBackground(func() { newNotifier(s).Run(s.ctx) })
 		s.startCleanupWorker(s.ctx)
 		s.startTrafficRetentionWorker()
-		s.startVisionProbeBackfill()   // 视觉探测缓存：启动 20s 后为存量配置补测一次
-		s.goBackground(s.llmQuotaLoop) // LLM 额度卡片：按到期配置定时查询（只读展示）
+		go s.engine.startIntentStallLoop(s.ctx) // 意图停滞看门狗（批次三 B2）：running 意图时间维空转兜底
+		s.startDiagnosticsRollup(s.ctx)         // 诊断滚动快照+异常退出事故归档（批次三 B3）
+		s.startVisionProbeBackfill()            // 视觉探测缓存：启动 20s 后为存量配置补测一次
+		s.goBackground(s.llmQuotaLoop)          // LLM 额度卡片：按到期配置定时查询（只读展示）
 		// Verify every enabled MCP at startup (connection + tools/list), recording
 		// last_ok/last_error/latency for the UI. Async so it never blocks startup.
 		s.goBackground(s.checkMCPHealthOnStartup)
@@ -521,6 +523,7 @@ func (s *Server) Shutdown() {
 // repeatedly; listener.Manager.Stop is idempotent.
 func (s *Server) Close() {
 	s.stopAllEgressResumes()
+	s.clearDiagnosticsMarker() // 正常关闭删 run.marker（批次三 B3：异常退出检测的依据）
 	if s == nil {
 		return
 	}
@@ -4301,6 +4304,8 @@ func (s *Server) settingsPayload() map[string]any {
 		"auto_resume_on_restart":        s.m.pg.GetBool(settingAutoResumeRestart, true),
 		"traffic_mode":                  s.m.TrafficMode(),
 		"traffic_retention_days":        s.trafficRetentionDays(),
+		"storage_ledger_keep_days":      s.ledgerKeepDays(),
+		"intent_stall_minutes":          s.engine.intentStallMinutes(),
 		"traffic_evidence_window_hours": s.trafficEvidenceHours(),
 		"traffic_evidence_max_gb":       s.trafficEvidenceMaxGB(),
 		"ui_locale":                     s.uiLocale(),
@@ -4532,6 +4537,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		EgressPortMap *string `json:"egress_port_map"`
 		// 账本三表保留天数（工程审查批次一 A2）：0=关闭，1–3650 天，默认 14。
 		StorageLedgerKeep *int `json:"storage_ledger_keep_days"`
+		// 意图停滞看门狗阈值（工程审查批次三 B2）：0=关闭；1–1440 分钟，默认 120。
+		IntentStallMinutes *int `json:"intent_stall_minutes"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -5036,6 +5043,18 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.m.pg.SetSetting(settingStorageLedgerKeep, strconv.Itoa(days)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	// 意图停滞看门狗阈值（工程审查批次三 B2）：0=关闭；1–1440 分钟，默认 120。
+	if req.IntentStallMinutes != nil {
+		mins := *req.IntentStallMinutes
+		if mins < 0 || mins > 1440 {
+			writeErr(w, 400, "intent_stall_minutes 必须在 0-1440 之间（0=关闭）")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingIntentStallMinutes, strconv.Itoa(mins)); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}
