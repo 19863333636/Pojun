@@ -661,7 +661,13 @@ func (s *ExplorationStore) SoftDeleteIntent(id int64, reason string) (string, er
 		}
 		return "", err
 	}
-	if state != "running" && state != "paused" && state != "open" {
+	// v0.12.76 取长（工程审查批次二）：终态（exhausted/blocked/stopped）也允许软删
+	// ——用户反馈「空转意图删不掉一直挂着」。这些状态不会再被 worker 领取，软删
+	// 只是把噪音从列表清掉，产出与血缘全保留。done 不放开：它带 yields/血缘，
+	// 删除语义应走 planner 的 retire（有护栏与 superseded_by 要求），用户侧删
+	// done 会静默丢掉完成记录。
+	if state != "running" && state != "paused" && state != "open" && state != "stopped" &&
+		state != "exhausted" && state != "blocked" {
 		return "", fmt.Errorf("%w: intent state %s cannot be deleted", ErrIntentStateConflict, state)
 	}
 	if _, err := tx.Exec(`UPDATE exploration_nodes
