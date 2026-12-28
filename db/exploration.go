@@ -1482,8 +1482,12 @@ WHERE exploration_id=$1 AND kind='goal' AND state='open')`, s.expID).Scan(&exist
 }
 
 // ClaimIntent atomically moves an open intent to running. Returns true if claimed.
+// 重开一条此前 blocked 的意图时顺带清掉 blocked_reason/completed_at（内部版
+// v0.12.78 取长，工程审查批次一 A5）：残留的旧原因码会让 UI 把刚重开的意图
+// 继续显示成「因额度耗尽阻塞」，completed_at 残留则影响运行时长统计。
 func (s *ExplorationStore) ClaimIntent(id int64, owner string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='running', owner=$1
+	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='running', owner=$1,
+blocked_reason=NULL, completed_at=NULL
 WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state='open'`, owner, id, s.expID)
 	if err != nil {
 		return false, err

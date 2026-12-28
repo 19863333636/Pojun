@@ -2794,7 +2794,11 @@ type hintItem struct {
 // addOneHint 挂一条 hint 节点(active/human)到探索图,可锚定资产,返回 id。
 func (t *ToolSet) addOneHint(it hintItem) (int64, error) {
 	if len(it.TrafficRefs) > 0 && !findingTrafficBindingEnabled() {
-		return 0, fmt.Errorf("Agent 自动绑定流量已关闭，未保存携带 traffic_refs 的提示；可在系统设置开启，或仅交接文字")
+		// v0.12.78 取长（工程审查批次一 B8）：降级保存纯文本提示，丢弃
+		// traffic_refs。旧实现整条拒绝——planner 反复带 traffic_refs 写提示被挡
+		// （内部版线上 24h 230+ 次 add_hint error），战略提示整条丢失。提示文字
+		// 才是价值，流量引用只是可选的佐证锚点，丢了至少提示还在。
+		it.TrafficRefs = nil
 	}
 	if strings.TrimSpace(it.Text) == "" {
 		return 0, fmt.Errorf("text 不能为空")
@@ -3031,7 +3035,11 @@ func (t *ToolSet) addHint() actool.CoreTool {
 			ids := make([]int64, len(items))
 			errs := map[string]string{}
 			var addedTexts []string
+			refsDropped := false
 			for i, it := range items {
+				if len(it.TrafficRefs) > 0 && !findingTrafficBindingEnabled() {
+					refsDropped = true
+				}
 				id, err := t.addOneHint(it)
 				if err != nil {
 					errs[strconv.Itoa(i)] = err.Error()
@@ -3056,11 +3064,18 @@ func (t *ToolSet) addHint() actool.CoreTool {
 				if e, bad := errs["0"]; bad {
 					return actool.Errorf(e), nil
 				}
-				return actool.Text(fmt.Sprintf("hint added: %d", ids[0])), nil
+				msg := fmt.Sprintf("hint added: %d", ids[0])
+				if refsDropped {
+					msg += "（注意：Agent 自动绑定流量已关闭，traffic_refs 已丢弃，仅保存了提示文字；可在系统设置开启自动绑定）"
+				}
+				return actool.Text(msg), nil
 			}
 			out := map[string]any{"ids": ids}
 			if len(errs) > 0 {
 				out["errors"] = errs
+			}
+			if refsDropped {
+				out["warnings"] = "Agent 自动绑定流量已关闭：traffic_refs 已丢弃，提示文字已保存；可在系统设置开启自动绑定"
 			}
 			return jsonResult(out)
 		})

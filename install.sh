@@ -1350,8 +1350,8 @@ Wants=network-online.target postgresql.service
 # 于是又变成「status 显示 active (running)、实际全挂」的状态（start.sh 活着，
 # pojun 本体在崩）。这里的 StartLimit 是第二道：达到上限后单元真正进入
 # failed，运维一眼能看出服务是坏的，而不是被「running」骗过去。
-StartLimitIntervalSec=300
-StartLimitBurst=5
+StartLimitIntervalSec=600
+StartLimitBurst=4
 
 [Service]
 Type=simple
@@ -1364,6 +1364,11 @@ ExecStart=${INSTALL_DIR}/start.sh -addr ${LISTEN_ADDR} -proxy ${PROXY_ADDR}
 ${INSTALL_PROXY_ENV}
 Restart=always
 RestartSec=5
+# 递增重启间隔（systemd 254+；旧版忽略未知键，退回固定 RestartSec，无破坏性）：
+# 第 1 次重启等 5s，之后逐次倍增到 120s 封顶——数据库慢就绪/上游抖动这类
+# 「过一会儿就好」的故障不再被固定 5s 高频撞墙（内部版 v0.12.78 取长）。
+RestartSteps=5
+RestartMaxDelaySec=120
 # 资源护栏（见上方变量；MemoryHigh 触发回收，MemoryMax 到顶 OOM 杀的是本服务而不是整机）
 ${RESOURCE_LIMITS}
 # 安全加固
@@ -1631,6 +1636,9 @@ ExecStart=/usr/local/bin/pojun-hostd -socket /run/pojun/hostd.sock -socket-group
 ${INSTALL_PROXY_ENV}
 Restart=always
 RestartSec=5
+# 递增重启间隔（同主服务单元；旧版 systemd 忽略未知键退回固定 RestartSec）。
+RestartSteps=5
+RestartMaxDelaySec=120
 # /run/pojun 由 systemd 建好并随停止清理;socket 本身被助手下调成 0660 root:${RUN_USER}
 RuntimeDirectory=pojun
 RuntimeDirectoryMode=0755

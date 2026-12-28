@@ -4530,6 +4530,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		// 工具读取展示给 agent)。null=不改,空串=清空。
 		EgressHint    *string `json:"egress_hint"`
 		EgressPortMap *string `json:"egress_port_map"`
+		// 账本三表保留天数（工程审查批次一 A2）：0=关闭，1–3650 天，默认 14。
+		StorageLedgerKeep *int `json:"storage_ledger_keep_days"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -5022,6 +5024,18 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := s.m.pg.SetSetting(settingTrafficRetentionDays, strconv.Itoa(days)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	// 账本三表保留天数（工程审查批次一 A2）：-1 不允许；0=关闭；1–3650 天。
+	if req.StorageLedgerKeep != nil {
+		days := *req.StorageLedgerKeep
+		if days < 0 || days > 3650 {
+			writeErr(w, 400, "storage_ledger_keep_days 必须在 0-3650 之间（0=关闭）")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingStorageLedgerKeep, strconv.Itoa(days)); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

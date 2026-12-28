@@ -261,8 +261,25 @@ func (e *Engine) Snapshot() []EngineTaskSnapshot {
 		if v, ok := e.deadline.Load(id); ok {
 			s.DeadlineUnix, _ = v.(int64)
 		}
+		s.RunningIntents = e.runningIntentIDs(id)
 		out = append(out, s)
 	}
+	return out
+}
+
+// runningIntentIDs 返回某任务当前在跑 work 的意图 id 列表（诊断快照用，
+// 内部版 v0.12.78 取长，工程审查批次一 A5）。锁顺序：workMu → 读 map，
+// 不与 runtimeMu 交叉。
+func (e *Engine) runningIntentIDs(taskID string) []int64 {
+	e.workMu.Lock()
+	defer e.workMu.Unlock()
+	out := make([]int64, 0, 4)
+	for id, w := range e.work {
+		if w != nil && w.taskID == taskID {
+			out = append(out, id)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
 	return out
 }
 
