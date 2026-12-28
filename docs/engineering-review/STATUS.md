@@ -76,7 +76,7 @@
 | P3 | 前缀链接漏 withBase+尾斜杠 | search-dialog.tsx:109、base-path.ts:13 | b5b9002d |
 
 ### B. 已批准移植批次（v0.12.76-78，按 21 提交判定修订后）
-**进度 2026-12-29（更新）**：批次一止血 7 项全部完成推送（2cfcc6e8）；**批次二完成推送（3b84eae8）**——终态意图软删除三状态（SoftDeleteIntent 白名单+task_control cancel 守卫：终态允许软删/hard 拒绝引导、retireIntent 放开 exhausted/blocked+工具描述、sessions-tab 前端终态删除入口+真删禁用强制 soft）；判重部分（FindSimilarRecentDoneIntent）按修订改以 v82 终态为基准，随批次三后实施；批次三/四/五待实施。回归全绿：TestCancelIntentAllowsTerminalStatesSoftOnly 7 子测试+TestRetireIntentAllowsTerminalStates+tsc。
+**进度 2026-12-29（更新）**：批次一止血 7 项全部完成推送（2cfcc6e8）；**批次二完成推送（3b84eae8）**——终态意图软删除三状态（SoftDeleteIntent 白名单+task_control cancel 守卫：终态允许软删/hard 拒绝引导、retireIntent 放开 exhausted/blocked+工具描述、sessions-tab 前端终态删除入口+真删禁用强制 soft）；判重部分（FindSimilarRecentDoneIntent）按修订改以 v82 终态为基准，随批次三后实施；批次三/四/五待实施。回归全绿：TestCancelIntentAllowsTerminalStatesSoftOnly 7 子测试+TestRetireIntentAllowsTerminalStates+tsc。**批次三完成推送（a32caaa0，+998 行）**——B2 意图停滞看门狗（db/server intent_stall.go，去租约分支，intent_stall_minutes 默认 120 已接 settings API）、A3 压缩守卫三件套（compaction_guard.go v82 mutex 版+五点接线）、B3 诊断滚动快照（diagnostics_rollup.go，公开版去 AIMD 字段+stalled_intents 依赖 B2）+异常退出 incident 归档；三套测试全搬全绿。**批次四/五与 A 类下放待实施**。
 - 批次一止血：A4 MCP 退避 1h / A5 ClaimIntent 清残留+快照 RunningIntents / A6 systemd 600s/4+RestartSteps / B7 mihomo AVX2 / B8 add_hint 降级（公开版 tools.go:2796 同款硬拒）/ A2 三表保留 14 天（正对 retention 全关）/ v0.12.77 注释澄清 —— 5-6 人日
 - 批次二：终态意图软删除（stopped/exhausted/blocked 三状态+task_control+retireIntent+sessions-tab+提示词）；判重部分改以 v82 终态为基准 —— 3-4 人日
 - 批次三：A3 压缩守卫（**必须 v82 mutex 重写版**，旧 channel 版 resize 死锁）/ B2 意图停滞看门狗 120min（公开版无租约，比内部版更必要）/ B3 诊断滚动快照+run.marker —— 3-4.5 人日
