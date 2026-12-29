@@ -442,10 +442,18 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.goBackground(func() { newNotifier(s).Run(s.ctx) })
 		s.startCleanupWorker(s.ctx)
 		s.startTrafficRetentionWorker()
-		go s.engine.startIntentStallLoop(s.ctx) // 意图停滞看门狗（批次三 B2）：running 意图时间维空转兜底
-		s.startDiagnosticsRollup(s.ctx)         // 诊断滚动快照+异常退出事故归档（批次三 B3）
-		s.startVisionProbeBackfill()            // 视觉探测缓存：启动 20s 后为存量配置补测一次
-		s.goBackground(s.llmQuotaLoop)          // LLM 额度卡片：按到期配置定时查询（只读展示）
+		go s.engine.startIntentStallLoop(s.ctx)                // 意图停滞看门狗（批次三 B2）：running 意图时间维空转兜底
+		s.goBackground(func() { s.engine.runAimdLoop(s.ctx) }) // AIMD 自适应并发：恢复计时+内存水位（批次四 B1）
+		// 冷启动预热（批次四 A7）：重启后准入并发 1/4→1 线性爬升（默认 0=关闭，
+		// POJUN_BOOT_WARMUP_SECONDS 秒数可调）。公开版默认关：避免升级重启后任务
+		// 排队变慢的体验变化；长跑实例/大并发部署建议设 600。
+		if ws := bootWarmupSeconds(); ws > 0 {
+			s.engine.SetBootWarmup(time.Duration(ws) * time.Second)
+		}
+		aimdPressureNotify = s.engine.NotifyPressure // 包级压力汇入点（llmpool 等路径）
+		s.startDiagnosticsRollup(s.ctx)              // 诊断滚动快照+异常退出事故归档（批次三 B3）
+		s.startVisionProbeBackfill()                 // 视觉探测缓存：启动 20s 后为存量配置补测一次
+		s.goBackground(s.llmQuotaLoop)               // LLM 额度卡片：按到期配置定时查询（只读展示）
 		// Verify every enabled MCP at startup (connection + tools/list), recording
 		// last_ok/last_error/latency for the UI. Async so it never blocks startup.
 		s.goBackground(s.checkMCPHealthOnStartup)
@@ -1005,6 +1013,17 @@ func (s *Server) chatAgentRef() *agent.ChatAgent {
 	return s.chatAgent
 }
 
+// bootWarmupSeconds 读冷启动预热时长（秒）。0=关闭（公开版默认）；
+// POJUN_BOOT_WARMUP_SECONDS 可调（内部版默认 600）。
+func bootWarmupSeconds() int {
+	if v := strings.TrimSpace(os.Getenv("POJUN_BOOT_WARMUP_SECONDS")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	s.registerSideRoutes(mux)
@@ -1481,7 +1500,9 @@ func (s *Server) Handler() http.Handler {
 	// /api/* goes through CORS + JWT; everything else is served by the embedded
 	// frontend (public — auth is enforced client-side and on the API). With the
 	// no-embed build the webui handler just 404s (run `next dev` separately).
-	api := securityHeaders(limitRequestBody(s.requireAuth(mux)))
+	// API 统一压缩与 ETag/304（批次 A-2，内部版 v0.12.85 取长）：JSON 大响应
+	// gzip、GET 200 弱 ETag + If-None-Match 304。SSE/下载/已压缩响应透传。
+	api := withAPICompression(securityHeaders(limitRequestBody(s.requireAuth(mux))))
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
 	// Register the exact /api path too: otherwise ServeMux answers it with a

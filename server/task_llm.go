@@ -445,6 +445,9 @@ func completeTaskLLM(ctx context.Context, taskID string, req llm.CompletionReque
 			hooks.transition(selection, transition, callErr)
 		}
 		if !transition.Stale && transition.NextProfileID == nil {
+			// 上游-wide 故障（整条链耗尽）是 AIMD 压力信号（批次四 B1 接线）：
+			// 15 秒冷却合并压力风暴，系数只影响新任务准入。
+			notifyAIMDPressure("LLM 上游故障：任务链耗尽")
 			return llm.Message{}, "", llm.Usage{}, &taskLLMError{taskID: taskID, chainExhausted: transition.ChainExhausted, quotaExhausted: shouldPermanentlyExhaustProfile(callErr), cause: callErr}
 		}
 		// 没有任何输出交付给调用方,换下一个 profile 重放同一逻辑请求是安全的。
@@ -579,6 +582,7 @@ func streamTaskLLM(ctx context.Context, taskID string, req llm.CompletionRequest
 				hooks.transition(selection, transition, streamErr)
 			}
 			if committed || (!transition.Stale && transition.NextProfileID == nil) {
+				notifyAIMDPressure("LLM 上游故障：流式链耗尽")
 				yield(llm.StreamEvent{}, &taskLLMError{taskID: taskID, chainExhausted: transition.ChainExhausted, quotaExhausted: shouldPermanentlyExhaustProfile(streamErr), cause: streamErr})
 				return
 			}

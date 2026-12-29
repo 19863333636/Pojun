@@ -169,6 +169,13 @@ type Engine struct {
 	// （unregister 清理块）与终态复活（resetTerminalRevival）一并清理。
 	roundsBudget sync.Map
 
+	// aimd 是任务准入并发的自适应降档状态（批次四 B1，见 engine_aimd.go）。
+	aimd aimdState
+	// warmupDur/warmupStart：冷启动预热窗口（SetBootWarmup；POJUN_BOOT_WARMUP_
+	// SECONDS 可调，默认 0=关闭）。窗口内准入并发按 1/4→1 线性爬升。
+	warmupDur   time.Duration
+	warmupStart time.Time
+
 	// 任务级超时(见 docs/任务级超时与收尾设计.md):
 	settling     sync.Map // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
 	deadline     sync.Map // taskID -> int64 unix, 绝对截止时刻(首次运行时盖章;0/缺省=不限)
