@@ -1139,7 +1139,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/tasks/{id}/control", s.control)
 	mux.HandleFunc("POST /api/tasks/{id}/finish", s.finishTaskManual)             // 人工结束任务收口（autopilot 无限循环修复，批四 P1）
 	mux.HandleFunc("POST /api/tasks/{id}/restart", s.restartTask)                 // 超时任务重启（issue #110：timeout → running 续跑）
-	mux.HandleFunc("POST /api/tasks/{id}/reopen", s.reopenTask)                   // 终态恢复续跑（批七 A11）：进度/漏洞/资产全保留，预算重置
+	mux.HandleFunc("POST /api/tasks/{id}/reopen", s.reopenTask)
+	mux.HandleFunc("POST /api/tasks/{id}/evidence-freeze", s.taskEvidenceFreeze) // 证据冻结清单（批次五 C1）
+	mux.HandleFunc("GET /api/tasks/{id}/delivery-gate", s.taskDeliveryGate)         // 交付门禁四项（批次五 C1）                   // 终态恢复续跑（批七 A11）：进度/漏洞/资产全保留，预算重置
 	mux.HandleFunc("POST /api/tasks/{id}/autopilot", s.taskAutopilot)             // 一键自主推进（开关 + 可选恢复）
 	mux.HandleFunc("GET /api/tasks/{id}/autopilot/events", s.taskAutopilotEvents) // 自主推进事件时间线（v0.4.68 补页面）
 	mux.HandleFunc("PUT /api/tasks/{id}/llm", s.updateTaskLLMProfiles)
