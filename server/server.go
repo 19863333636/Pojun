@@ -442,8 +442,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		s.goBackground(func() { newNotifier(s).Run(s.ctx) })
 		s.startCleanupWorker(s.ctx)
 		s.startTrafficRetentionWorker()
-		go s.engine.startIntentStallLoop(s.ctx)                // 意图停滞看门狗（批次三 B2）：running 意图时间维空转兜底
-		s.goBackground(func() { s.engine.runAimdLoop(s.ctx) }) // AIMD 自适应并发：恢复计时+内存水位（批次四 B1）
+		s.engine.SetAIMDEnabled(s.m.pg.GetBool("engine_aimd", true)) // AIMD 开关（批次四设置接线）
+		go s.engine.startIntentStallLoop(s.ctx)                      // 意图停滞看门狗（批次三 B2）：running 意图时间维空转兜底
+		s.goBackground(func() { s.engine.runAimdLoop(s.ctx) })       // AIMD 自适应并发：恢复计时+内存水位（批次四 B1）
 		// 冷启动预热（批次四 A7）：重启后准入并发 1/4→1 线性爬升（默认 0=关闭，
 		// POJUN_BOOT_WARMUP_SECONDS 秒数可调）。公开版默认关：避免升级重启后任务
 		// 排队变慢的体验变化；长跑实例/大并发部署建议设 600。
@@ -1137,11 +1138,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("PATCH /api/tasks/{id}/constraints/{cid}", s.editConstraint)    // 约束管理:修改约束
 	mux.HandleFunc("DELETE /api/tasks/{id}/constraints/{cid}", s.deleteConstraint) // 约束管理:删除约束
 	mux.HandleFunc("POST /api/tasks/{id}/control", s.control)
-	mux.HandleFunc("POST /api/tasks/{id}/finish", s.finishTaskManual)             // 人工结束任务收口（autopilot 无限循环修复，批四 P1）
-	mux.HandleFunc("POST /api/tasks/{id}/restart", s.restartTask)                 // 超时任务重启（issue #110：timeout → running 续跑）
+	mux.HandleFunc("POST /api/tasks/{id}/finish", s.finishTaskManual) // 人工结束任务收口（autopilot 无限循环修复，批四 P1）
+	mux.HandleFunc("POST /api/tasks/{id}/restart", s.restartTask)     // 超时任务重启（issue #110：timeout → running 续跑）
 	mux.HandleFunc("POST /api/tasks/{id}/reopen", s.reopenTask)
-	mux.HandleFunc("POST /api/tasks/{id}/evidence-freeze", s.taskEvidenceFreeze) // 证据冻结清单（批次五 C1）
-	mux.HandleFunc("GET /api/tasks/{id}/delivery-gate", s.taskDeliveryGate)         // 交付门禁四项（批次五 C1）                   // 终态恢复续跑（批七 A11）：进度/漏洞/资产全保留，预算重置
+	mux.HandleFunc("POST /api/tasks/{id}/evidence-freeze", s.taskEvidenceFreeze)  // 证据冻结清单（批次五 C1）
+	mux.HandleFunc("GET /api/tasks/{id}/delivery-gate", s.taskDeliveryGate)       // 交付门禁四项（批次五 C1）                   // 终态恢复续跑（批七 A11）：进度/漏洞/资产全保留，预算重置
 	mux.HandleFunc("POST /api/tasks/{id}/autopilot", s.taskAutopilot)             // 一键自主推进（开关 + 可选恢复）
 	mux.HandleFunc("GET /api/tasks/{id}/autopilot/events", s.taskAutopilotEvents) // 自主推进事件时间线（v0.4.68 补页面）
 	mux.HandleFunc("PUT /api/tasks/{id}/llm", s.updateTaskLLMProfiles)
@@ -4329,6 +4330,7 @@ func (s *Server) settingsPayload() map[string]any {
 		"traffic_retention_days":        s.trafficRetentionDays(),
 		"storage_ledger_keep_days":      s.ledgerKeepDays(),
 		"intent_stall_minutes":          s.engine.intentStallMinutes(),
+		"engine_aimd":                   s.m.pg.GetBool("engine_aimd", true),
 		"traffic_evidence_window_hours": s.trafficEvidenceHours(),
 		"traffic_evidence_max_gb":       s.trafficEvidenceMaxGB(),
 		"ui_locale":                     s.uiLocale(),
@@ -4562,6 +4564,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		StorageLedgerKeep *int `json:"storage_ledger_keep_days"`
 		// 意图停滞看门狗阈值（工程审查批次三 B2）：0=关闭；1–1440 分钟，默认 120。
 		IntentStallMinutes *int `json:"intent_stall_minutes"`
+		// AIMD 自适应并发开关（批次四 B1 设置接线）：默认开；关闭时系数恒 1.0。
+		EngineAIMD *bool `json:"engine_aimd"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -5081,6 +5085,14 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err.Error())
 			return
 		}
+	}
+	// AIMD 自适应并发开关（批次四 B1 设置接线）：关闭时系数恒 1.0（行为与无 AIMD 相同）。
+	if req.EngineAIMD != nil {
+		if err := s.m.pg.SetBool("engine_aimd", *req.EngineAIMD); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		s.engine.SetAIMDEnabled(*req.EngineAIMD)
 	}
 	for _, item := range []struct {
 		key   string

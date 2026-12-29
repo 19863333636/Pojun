@@ -59,6 +59,8 @@ export default function SystemSettingsPage() {
   // scope_auto_approve（Agent 自主审批）：off/covered/all，默认 all（与内部版一致）。
   const [scopeAutoApprove, setScopeAutoApprove] = React.useState("all");
   const [trafficCapture, setTrafficCapture] = React.useState(false);
+  const [aimdOn, setAimdOn] = React.useState(true);
+  const [stallMins, setStallMins] = React.useState(120);
   const [trafficMode, setTrafficMode] = React.useState<"off" | "evidence" | "full">("off");
   const [retentionCfg, setRetentionCfg] = React.useState({
     evidenceHours: 24,
@@ -142,6 +144,8 @@ export default function SystemSettingsPage() {
 
   const apply = React.useCallback((s: Settings) => {
     setTrafficCapture(!!s.traffic_capture);
+    setAimdOn(s.engine_aimd !== false);
+    setStallMins(s.intent_stall_minutes ?? 120);
     setTrafficMode(s.traffic_mode ?? (s.traffic_capture ? "full" : "off"));
     setRetentionCfg({
       evidenceHours: s.traffic_evidence_window_hours ?? 24,
@@ -207,6 +211,20 @@ export default function SystemSettingsPage() {
       })
       .catch((e) => toast.error(tfNow("findings.i050", "保存失败：{message}", { message: (e as Error).message })))
       .finally(() => setSavingWorkers(false));
+  };
+
+  // AIMD/停滞看门狗保存（批次四设置接线）
+  const saveAimdStall = () => {
+    const mins = Number(stallMins);
+    if (!Number.isInteger(mins) || mins < 0 || mins > 1440) {
+      toast.error(tfNow("settings.stallRange", "看门狗阈值必须在 0-1440 分钟之间（0 = 关闭）"));
+      return;
+    }
+    api.setSettings({ engine_aimd: aimdOn, intent_stall_minutes: mins }).then(() => {
+      toast.success(tfNow("settings.aimdStallSaved", "AIMD / 停滞看门狗设置已保存"));
+    }).catch((e: Error) => {
+      toast.error(e.message);
+    });
   };
 
   const saveAutoFinish = () => {
@@ -1403,6 +1421,48 @@ export default function SystemSettingsPage() {
               </Card>
             )}
             <ResourceCard className="order-26 lg:col-span-2" />
+            {/* AIMD 自适应并发 + 意图停滞看门狗（批次四设置接线） */}
+            <Card className="order-27 lg:col-span-2">
+              <CardHeader>
+                <CardTitle className="text-sm">{tf("settings.aimdStallTitle", "AIMD 自适应并发 / 意图停滞看门狗")}</CardTitle>
+                <CardDescription className="text-xs">
+                  {tf("settings.aimdStallDesc", "AIMD 在内存水位/LLM 上游故障时自动降低新任务准入并发；看门狗提醒长时间无进展的 running 意图先写回或结束。")}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-medium">{tf("settings.aimdToggle", "AIMD 自适应并发")}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {tf("settings.aimdToggleDesc", "压力信号（内存 / LLM 上游故障）自动降档新任务准入并发，稳定后恢复")}
+                    </div>
+                  </div>
+                  <Switch checked={aimdOn} onCheckedChange={setAimdOn} disabled={!loaded} />
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-medium">{tf("settings.stallLabel", "意图停滞看门狗阈值（分钟）")}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {tf("settings.stallLabelDesc", "running 意图超过此阈值无模型/工具进展 → 写告警活动 + SteerWork 提醒（0 = 关闭）")}
+                    </div>
+                  </div>
+                  <Input
+                    type="number"
+                    className="w-24"
+                    min={0}
+                    max={1440}
+                    value={stallMins}
+                    onChange={(e) => setStallMins(Number(e.target.value))}
+                    disabled={!loaded}
+                  />
+                </div>
+                <div>
+                  <Button size="sm" onClick={saveAimdStall} disabled={!loaded}>
+                    {tf("common.save", "保存")}
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
           </div>
         </section>
         <section id="model" className="scroll-mt-24 space-y-4">
